@@ -1,0 +1,57 @@
+{
+  "name": "follow-notebook-execution",
+  "displayName": "Notebook Execution Status",
+  "description": "An always-visible status bar readout of what the notebook kernel is doing: which cell is running, how long it has been running, whether it has output, and — loudly, in red — whether it failed.",
+  "version": "0.1.0",
+  "publisher": "cmdavis4",
+  "private": true,
+  "engines": {
+    "vscode": "^1.88.0"
+  },
+  "categories": [
+    "Notebooks",
+    "Other"
+  ],
+  "activationEvents": [
+    "onNotebook:jupyter-notebook"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "followNotebookExecution.goToExecutingCell",
+        "title": "Notebook Execution Status: Go to Executing Cell",
+        "category": "Notebook"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "followNotebookExecution.goToExecutingCell",
+        "key": "ctrl+alt+f",
+        "when": "notebookEditorFocused"
+      }
+    ],
+    "configuration": {
+      "title": "Follow Notebook Execution",
+      "properties": {
+        "followNotebookExecution.debugLogging": {
+          "type": "boolean",
+          "default": false,
+          "description": "Log every execution-related notebook change to the 'Follow Notebook Execution' output channel. Use this to diagnose or tune which cell is detected as executing."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.0",
+    "@types/vscode": "^1.88.0",
+    "@vscode/vsce": "^2.32.0",
+    "typescript": "^5.4.0"
+  }
+}
