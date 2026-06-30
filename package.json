@@ -1,8 +1,8 @@
 {
   "name": "follow-notebook-execution",
   "displayName": "Notebook Execution Status",
-  "description": "An always-visible status bar readout of what the notebook kernel is doing: which cell is running, how long it has been running, whether it has output, and — loudly, in red — whether it failed.",
-  "version": "0.1.0",
+  "description": "See what the notebook kernel is doing from anywhere: a status bar readout and an Activity Bar panel showing the running cell, elapsed time, output preview, run history, and loud failure traceback.",
+  "version": "0.3.1",
   "publisher": "cmdavis4",
   "private": true,
   "engines": {
@@ -17,6 +17,24 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "notebookExecution",
+          "title": "Notebook Execution",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "notebookExecution": [
+        {
+          "id": "notebookExecution.panel",
+          "name": "Execution",
+          "type": "webview"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "followNotebookExecution.goToExecutingCell",
@@ -32,12 +50,46 @@
       }
     ],
     "configuration": {
-      "title": "Follow Notebook Execution",
+      "title": "Notebook Execution Status",
       "properties": {
-        "followNotebookExecution.debugLogging": {
+        "followNotebookExecution.notifyOnFailure": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show an error notification (with the exception and a 'Go to cell' button) when a cell fails."
+        },
+        "followNotebookExecution.notifyOnCompletion": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when a run finishes, provided it ran longer than 'notificationThresholdSeconds'. Covers run-all, run-below/above, run-section, and a single long-running cell."
+        },
+        "followNotebookExecution.notificationThresholdSeconds": {
+          "type": "number",
+          "default": 30,
+          "minimum": 0,
+          "description": "Minimum total run duration, in seconds, before a successful run triggers a completion notification. Failures always notify regardless of duration."
+        },
+        "followNotebookExecution.completionNotificationDismissSeconds": {
+          "type": "number",
+          "default": 8,
+          "minimum": 0,
+          "description": "Seconds before a completion notification auto-dismisses. Set to 0 to keep it until you dismiss it (which also adds a 'Go to cell' button)."
+        },
+        "followNotebookExecution.failureNotificationDismissSeconds": {
+          "type": "number",
+          "default": 8,
+          "minimum": 0,
+          "description": "Seconds before a failure notification auto-dismisses. Set to 0 to keep it until you dismiss it (which also adds a 'Go to cell' button). The status bar stays red on failure regardless."
+        },
+        "followNotebookExecution.desktopNotifications": {
           "type": "boolean",
           "default": false,
-          "description": "Log every execution-related notebook change to the 'Follow Notebook Execution' output channel. Use this to diagnose or tune which cell is detected as executing."
+          "description": "Also send an OS-level desktop notification (via 'notify-send' on Linux), so alerts reach you even when VS Code is not the focused window."
+        },
+        "followNotebookExecution.panelAutoThumbnailMaxKB": {
+          "type": "number",
+          "default": 250,
+          "minimum": 0,
+          "description": "In the panel, image outputs at or below this size (KB) render their thumbnail automatically; larger images show a 'Show thumbnail' button instead. Set to 0 to always require a click."
         }
       }
     }
