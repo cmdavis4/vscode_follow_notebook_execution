@@ -23,6 +23,7 @@ export interface RunningCellSnapshot {
 	outputTailLines: string[]; // last few lines of text output, for preview
 	hasImageOutput: boolean; // whether an image output exists (fetched on demand)
 	imageByteSize?: number; // raw byte size of the latest image, for the auto/click threshold
+	codeSample?: string; // head…tail excerpt of the cell source, for the panel
 }
 
 // A cell that has finished, retained in the run history.
@@ -40,6 +41,7 @@ export interface FinishedCellSnapshot {
 	outputTailLines: string[];
 	hasImageOutput: boolean;
 	imageByteSize?: number; // raw byte size of the latest image, for the auto/click threshold
+	codeSample?: string; // head…tail excerpt of the cell source, for the panel
 }
 
 // Everything a view needs to render, in one snapshot.

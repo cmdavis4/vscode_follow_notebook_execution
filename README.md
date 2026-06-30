@@ -51,6 +51,9 @@ Click the pulse icon in the Activity Bar to open the **Notebook Execution** pane
 than the status bar can:
 
 - **Live status** — the running cell's label, a ticking elapsed time, and its position / `In[N]`.
+  The label's section breadcrumb shows up to `headerHierarchyDepth` enclosing Markdown headers,
+  and a **code sample** (first `cellCodeSampleHeadLines` lines · `…` · last `cellCodeSampleTailLines`
+  lines) shows what the cell contains.
 - **Output preview** — the tail of the current/most-recent cell's text output, and its latest plot.
   Thumbnails at or below `panelAutoThumbnailMaxKB` (default 250 KB) render automatically; larger
   plots show a *Show thumbnail (size)* button so the panel stays light. (In older history entries,
@@ -132,6 +135,10 @@ focused window.
 | `followNotebookExecution.failureNotificationDismissSeconds` | `8` | Auto-dismiss time for failure toasts; `0` = sticky (with a button) |
 | `followNotebookExecution.desktopNotifications` | `false` | Also fire an OS notification via `notify-send` (Linux) |
 | `followNotebookExecution.panelAutoThumbnailMaxKB` | `250` | Panel images at/under this size auto-render; larger ones become a "Show thumbnail" button (`0` = always click) |
+| `followNotebookExecution.headerHierarchyDepth` | `1` | Levels of the enclosing Markdown header hierarchy to show in a cell's label (`1` = nearest only) |
+| `followNotebookExecution.cellCodeSampleHeadLines` | `3` | Lines from the top of the cell in the panel's code sample (`0`+`0` hides it) |
+| `followNotebookExecution.cellCodeSampleTailLines` | `2` | Lines from the bottom of the cell in the panel's code sample |
+| `followNotebookExecution.debugLogging` | `false` | Log execution-change events to the output channel for diagnosis |
 
 ## Build
 
@@ -153,7 +160,7 @@ panel is behind the pulse icon in the Activity Bar.
 
 ```bash
 npm run package                                              # builds the .vsix
-code --install-extension follow-notebook-execution-0.3.1.vsix
+code --install-extension follow-notebook-execution-0.4.0.vsix
 ```
 
 Reload VS Code and it's active — nothing else to configure.

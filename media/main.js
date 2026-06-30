@@ -30,6 +30,14 @@
 	// Cache of fetched image data URIs, keyed by executionId.
 	const imageCache = new Map();
 
+	// What the status block currently shows, plus references to its live-updating
+	// bits. While this key is unchanged we update those text nodes in place rather
+	// than rebuilding — rebuilding would recreate the spinner element and restart
+	// its CSS animation on every tick.
+	let renderedStatusKey = null;
+	let statusElapsedRef = null;
+	let statusMetaRef = null;
+
 	// ---- Messaging ----------------------------------------------------------
 
 	window.addEventListener('message', (event) => {
@@ -97,6 +105,13 @@
 		return node;
 	}
 
+	/** Append a head…tail code excerpt of the cell source, if present. */
+	function appendCodeSample(parent, codeSample) {
+		if (codeSample) {
+			parent.appendChild(el('pre', 'code-sample', codeSample));
+		}
+	}
+
 	// ---- Rendering ----------------------------------------------------------
 
 	function render() {
@@ -106,8 +121,49 @@
 		renderHistory();
 	}
 
+	// A key identifying *what* the status block shows (not its live values), so we
+	// can tell a same-cell tick from a genuine change.
+	function statusKey(snap) {
+		if (snap.phase === 'running' && snap.running) {
+			return 'run:' + snap.running.executionId;
+		}
+		if (snap.phase === 'finished' && snap.history[0]) {
+			return 'fin:' + snap.history[0].executionId;
+		}
+		return 'idle';
+	}
+
+	function runningMetaText(r) {
+		const parts = ['cell ' + (r.cellIndex + 1)];
+		if (typeof r.executionOrder === 'number') {
+			parts.push('[' + r.executionOrder + ']');
+		}
+		parts.push(r.hasOutput ? 'has output' : 'no output yet');
+		return parts.join(' · ');
+	}
+
 	function renderStatus() {
 		const snap = latestSnapshot;
+		const key = statusKey(snap);
+
+		// Same cell as last render: update only the live text in place. Rebuilding
+		// would recreate the spinner element and restart its animation every tick.
+		if (key === renderedStatusKey) {
+			if (snap.phase === 'running' && snap.running) {
+				if (statusElapsedRef) {
+					statusElapsedRef.textContent = formatDuration(Date.now() - snap.running.startTimestampMs);
+				}
+				if (statusMetaRef) {
+					statusMetaRef.textContent = runningMetaText(snap.running);
+				}
+			}
+			return;
+		}
+
+		// Identity changed → full rebuild.
+		renderedStatusKey = key;
+		statusElapsedRef = null;
+		statusMetaRef = null;
 		statusEl.className = 'status';
 		statusEl.replaceChildren();
 
@@ -121,7 +177,8 @@
 			const head = el('div', 'status-line');
 			head.appendChild(el('span', 'spinner'));
 			head.appendChild(el('span', 'status-state', 'Running'));
-			head.appendChild(el('span', 'elapsed', formatDuration(Date.now() - r.startTimestampMs)));
+			statusElapsedRef = el('span', 'elapsed', formatDuration(Date.now() - r.startTimestampMs));
+			head.appendChild(statusElapsedRef);
 			statusEl.appendChild(head);
 
 			const label = el('div', 'cell-label clickable', r.label);
@@ -129,13 +186,9 @@
 			label.onclick = () => jumpToCell(r.notebookUri, r.cellIndex);
 			statusEl.appendChild(label);
 
-			const meta = [];
-			meta.push(`cell ${r.cellIndex + 1}`);
-			if (typeof r.executionOrder === 'number') {
-				meta.push(`[${r.executionOrder}]`);
-			}
-			meta.push(r.hasOutput ? 'has output' : 'no output yet');
-			statusEl.appendChild(el('div', 'meta', meta.join(' · ')));
+			statusMetaRef = el('div', 'meta', runningMetaText(r));
+			statusEl.appendChild(statusMetaRef);
+			appendCodeSample(statusEl, r.codeSample);
 			return;
 		}
 
@@ -152,6 +205,7 @@
 			label.title = 'Jump to this cell';
 			label.onclick = () => jumpToCell(last.notebookUri, last.cellIndex);
 			statusEl.appendChild(label);
+			appendCodeSample(statusEl, last.codeSample);
 			return;
 		}
 

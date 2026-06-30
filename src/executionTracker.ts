@@ -58,13 +58,19 @@ export interface EpisodeCompletionEvent {
 
 // The live record of the cell we are currently tracking (running or just done).
 interface CurrentExecution {
+	// The latest NotebookCell object for this cell. VS Code hands out a *fresh*
+	// object on each change event, so this reference is refreshed every event; it
+	// must never be used for identity (use `cellUri` for that).
 	cell: vscode.NotebookCell;
+	// The cell's stable document URI — its identity across change events.
+	cellUri: string;
 	executionId: string;
 	startTimestampMs: number;
 	finished: boolean;
 	failed: boolean;
 	header?: string;
 	lastCodeLine?: string;
+	codeSample?: string;
 	label: string;
 	// The history entry created when this execution finished (so a late error can
 	// upgrade it in place).
@@ -102,12 +108,26 @@ export class NotebookExecutionTracker implements vscode.Disposable {
 
 	private executionCounter = 0;
 	private readonly disposables: vscode.Disposable[] = [];
+	private readonly logChannel = vscode.window.createOutputChannel('Notebook Execution Status');
 
 	constructor() {
 		this.disposables.push(
+			this.logChannel,
 			vscode.workspace.onDidChangeNotebookDocument(event => this.handleNotebookChange(event)),
 			vscode.workspace.onDidCloseNotebookDocument(notebook => this.handleNotebookClosed(notebook))
 		);
+	}
+
+	// Append a diagnostic line when `debugLogging` is enabled. Lets us inspect the
+	// real change-event stream (which cell, what changed, whether we treated it as
+	// a new execution, the executionId + start time) instead of guessing.
+	private log(message: string) {
+		const enabled = vscode.workspace
+			.getConfiguration('followNotebookExecution')
+			.get<boolean>('debugLogging', false);
+		if (enabled) {
+			this.logChannel.appendLine(`${new Date().toISOString()}  ${message}`);
+		}
 	}
 
 	dispose() {
@@ -160,6 +180,7 @@ export class NotebookExecutionTracker implements vscode.Disposable {
 			outputTailLines: extractOutputTail(cell),
 			hasImageOutput: hasImageOutput(cell),
 			imageByteSize: latestImageByteSize(cell),
+			codeSample: execution.codeSample,
 		};
 	}
 
@@ -192,6 +213,12 @@ export class NotebookExecutionTracker implements vscode.Disposable {
 			// catches an error output that arrives after the finish event.
 			this.evaluateFailure(cellChange.cell);
 			changed = true;
+
+			this.log(
+				`cell#${safeCellIndex(cellChange.cell)} out=${outputsChanged} sum=${summaryChanged} ` +
+					`fin=${finishedSignal} -> phase=${this.phase} ` +
+					`exec=${this.currentExecution?.executionId} start=${this.currentExecution?.startTimestampMs}`
+			);
 		}
 		if (changed) {
 			this.stateChangedEmitter.fire();
@@ -200,10 +227,12 @@ export class NotebookExecutionTracker implements vscode.Disposable {
 
 	// A cell is producing output (or had a non-finishing summary change) — running.
 	private handleActivity(cell: vscode.NotebookCell) {
+		const isSameTrackedCell = this.currentExecution?.cellUri === cellIdentity(cell);
+
 		// Ignore a trailing output flush from the cell that just finished.
 		const isTrailingOutput =
 			this.phase === 'finished' &&
-			this.currentExecution?.cell === cell &&
+			isSameTrackedCell &&
 			cell.outputs.length > 0 &&
 			Date.now() - this.mostRecentFinishTimestampMs < TRAILING_OUTPUT_GRACE_MS;
 		if (isTrailingOutput) {
@@ -212,26 +241,41 @@ export class NotebookExecutionTracker implements vscode.Disposable {
 
 		// A newly-running cell: a different cell, or the same cell re-run after it
 		// finished. (A re-run clears outputs first, slipping past the guard above.)
-		const isNewlyRunning =
-			this.currentExecution?.cell !== cell || this.phase !== 'running';
+		// Identity is by stable cell URI, NOT object reference — VS Code hands out a
+		// fresh NotebookCell object per event, so reference equality would treat
+		// every output as a new execution and reset the elapsed clock.
+		const isNewlyRunning = !isSameTrackedCell || this.phase !== 'running';
 		if (isNewlyRunning) {
 			this.beginOrContinueEpisode();
 			this.startTrackingCell(cell);
+		} else {
+			// Same running cell: just refresh the (newly-issued) object reference so
+			// snapshots read current outputs/index, without restarting the clock.
+			this.currentExecution!.cell = cell;
 		}
 	}
 
-	// Begin tracking a freshly-running cell.
+	// Begin tracking a freshly-running cell. The display settings are read once
+	// here (not per snapshot) since the cell's source is fixed for the run.
 	private startTrackingCell(cell: vscode.NotebookCell) {
-		const header = nearestMarkdownHeaderAbove(cell);
+		const config = vscode.workspace.getConfiguration('followNotebookExecution');
+		const headerHierarchyDepth = config.get<number>('headerHierarchyDepth', 1);
+		const sampleHeadLines = config.get<number>('cellCodeSampleHeadLines', 3);
+		const sampleTailLines = config.get<number>('cellCodeSampleTailLines', 2);
+
+		const header = markdownHeaderHierarchyAbove(cell, headerHierarchyDepth);
 		const lastCodeLine = lastNonBlankCodeLine(cell);
+		const codeSample = buildCodeSample(cell, sampleHeadLines, sampleTailLines);
 		this.currentExecution = {
 			cell,
+			cellUri: cellIdentity(cell),
 			executionId: `exec-${++this.executionCounter}`,
 			startTimestampMs: Date.now(),
 			finished: false,
 			failed: false,
 			header,
 			lastCodeLine,
+			codeSample,
 			label: buildCellLabel(header, lastCodeLine, cell),
 		};
 		this.phase = 'running';
@@ -245,11 +289,12 @@ export class NotebookExecutionTracker implements vscode.Disposable {
 	) {
 		// If we never saw this cell start (e.g. a silent first run), start tracking
 		// it now so it still produces a record and counts toward the episode.
-		if (this.currentExecution?.cell !== cell) {
+		if (this.currentExecution?.cellUri !== cellIdentity(cell)) {
 			this.beginOrContinueEpisode();
 			this.startTrackingCell(cell);
 		}
 		const execution = this.currentExecution!;
+		execution.cell = cell; // refresh to the latest object reference
 
 		// Duplicate finish for an already-finished execution: nothing new to record
 		// (failure is still re-checked separately by evaluateFailure).
@@ -275,6 +320,7 @@ export class NotebookExecutionTracker implements vscode.Disposable {
 			outputTailLines: extractOutputTail(cell),
 			hasImageOutput: hasImageOutput(cell),
 			imageByteSize: latestImageByteSize(cell),
+			codeSample: execution.codeSample,
 		};
 
 		execution.finished = true;
@@ -305,7 +351,7 @@ export class NotebookExecutionTracker implements vscode.Disposable {
 	// signal and we have not yet flagged a failure this episode, do so once.
 	private evaluateFailure(cell: vscode.NotebookCell) {
 		const execution = this.currentExecution;
-		if (execution?.cell !== cell) {
+		if (execution?.cellUri !== cellIdentity(cell)) {
 			return;
 		}
 		// Failure = an error output OR an explicit success===false (the latter covers
@@ -425,13 +471,20 @@ export class NotebookExecutionTracker implements vscode.Disposable {
 	// -------------------------------------------------------------------------
 
 	private handleNotebookClosed(closedNotebook: vscode.NotebookDocument) {
-		if (this.currentExecution?.cell.notebook === closedNotebook) {
+		const trackedNotebookUri = this.currentExecution?.cell.notebook.uri.toString();
+		if (trackedNotebookUri === closedNotebook.uri.toString()) {
 			this.phase = 'idle';
 			this.currentExecution = undefined;
 			this.resetEpisode();
 			this.stateChangedEmitter.fire();
 		}
 	}
+}
+
+// The stable identity of a cell across change events: its document URI. VS Code
+// reissues the NotebookCell object on every event, so object identity is useless.
+function cellIdentity(cell: vscode.NotebookCell): string {
+	return cell.document.uri.toString();
 }
 
 // -----------------------------------------------------------------------------
@@ -446,7 +499,8 @@ function buildCellLabel(
 ): string {
 	const parts: string[] = [];
 	if (header !== undefined) {
-		parts.push(truncate(header, MAX_HEADER_LABEL_CHARS));
+		// `header` is already a (per-level truncated) breadcrumb; use it verbatim.
+		parts.push(header);
 	}
 	if (lastCodeLine !== undefined) {
 		parts.push(truncate(lastCodeLine, MAX_CODE_LINE_LABEL_CHARS));
@@ -454,32 +508,93 @@ function buildCellLabel(
 	return parts.length > 0 ? parts.join(' › ') : `Cell ${(safeCellIndex(cell) ?? 0) + 1}`;
 }
 
-// Closest Markdown header above the cell (skipping header-less Markdown cells).
-function nearestMarkdownHeaderAbove(cell: vscode.NotebookCell): string | undefined {
+// The Markdown header breadcrumb above the cell: up to `maxDepth` enclosing
+// headers, deepest last (e.g. "Analysis › Modeling › Train model"). Walks upward
+// collecting each strictly-shallower header level, so it follows the section
+// hierarchy rather than just listing nearby headers. Each level is truncated so a
+// single long heading can't blow out the label.
+function markdownHeaderHierarchyAbove(
+	cell: vscode.NotebookCell,
+	maxDepth: number
+): string | undefined {
+	const depthLimit = Math.max(1, maxDepth);
 	const notebook = cell.notebook;
-	for (let candidateIndex = cell.index - 1; candidateIndex >= 0; candidateIndex--) {
+	const breadcrumbDeepestFirst: string[] = [];
+	let shallowestLevelSeen = Number.POSITIVE_INFINITY;
+
+	for (
+		let candidateIndex = cell.index - 1;
+		candidateIndex >= 0 && breadcrumbDeepestFirst.length < depthLimit;
+		candidateIndex--
+	) {
 		const candidate = notebook.cellAt(candidateIndex);
 		if (candidate.kind !== vscode.NotebookCellKind.Markup) {
 			continue;
 		}
-		const header = lastMarkdownHeaderIn(candidate.document.getText());
-		if (header !== undefined) {
-			return header;
+		// Walk this cell's headers bottom-to-top (closest to our cell first).
+		const headers = markdownHeadersIn(candidate.document.getText());
+		for (
+			let headerIndex = headers.length - 1;
+			headerIndex >= 0 && breadcrumbDeepestFirst.length < depthLimit;
+			headerIndex--
+		) {
+			if (headers[headerIndex].level < shallowestLevelSeen) {
+				breadcrumbDeepestFirst.push(truncate(headers[headerIndex].text, MAX_HEADER_LABEL_CHARS));
+				shallowestLevelSeen = headers[headerIndex].level;
+			}
 		}
 	}
-	return undefined;
+
+	if (breadcrumbDeepestFirst.length === 0) {
+		return undefined;
+	}
+	return breadcrumbDeepestFirst.reverse().join(' › ');
 }
 
-// The last "# ..." header line in a block of Markdown, stripped of its hashes.
-function lastMarkdownHeaderIn(markdownText: string): string | undefined {
-	let mostRecentHeader: string | undefined;
+// Every "# ..." header line in a block of Markdown, in order, with its level.
+function markdownHeadersIn(markdownText: string): { level: number; text: string }[] {
+	const headers: { level: number; text: string }[] = [];
 	for (const line of markdownText.split('\n')) {
-		const headerMatch = /^\s*#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+		const headerMatch = /^\s*(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
 		if (headerMatch) {
-			mostRecentHeader = headerMatch[1].trim();
+			headers.push({ level: headerMatch[1].length, text: headerMatch[2].trim() });
 		}
 	}
-	return mostRecentHeader;
+	return headers;
+}
+
+// A "head…tail" excerpt of the cell's source: the first `headLines` and last
+// `tailLines` non-blank-trimmed lines, joined by an ellipsis. Returns the whole
+// source when it is short enough, or undefined when both counts are 0 or the cell
+// is empty.
+function buildCodeSample(
+	cell: vscode.NotebookCell,
+	headLines: number,
+	tailLines: number
+): string | undefined {
+	const head = Math.max(0, headLines);
+	const tail = Math.max(0, tailLines);
+	if (head + tail === 0) {
+		return undefined;
+	}
+
+	const lines = cell.document.getText().split('\n');
+	// Trim leading and trailing blank lines so the excerpt starts on real code.
+	while (lines.length > 0 && lines[0].trim() === '') {
+		lines.shift();
+	}
+	while (lines.length > 0 && lines[lines.length - 1].trim() === '') {
+		lines.pop();
+	}
+	if (lines.length === 0) {
+		return undefined;
+	}
+	if (lines.length <= head + tail) {
+		return lines.join('\n');
+	}
+	const headPart = lines.slice(0, head);
+	const tailPart = lines.slice(lines.length - tail);
+	return [...headPart, '…', ...tailPart].join('\n');
 }
 
 // The last non-blank line of a cell's source.

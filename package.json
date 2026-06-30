@@ -2,7 +2,7 @@
   "name": "follow-notebook-execution",
   "displayName": "Notebook Execution Status",
   "description": "See what the notebook kernel is doing from anywhere: a status bar readout and an Activity Bar panel showing the running cell, elapsed time, output preview, run history, and loud failure traceback.",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "publisher": "cmdavis4",
   "private": true,
   "engines": {
@@ -90,6 +90,30 @@
           "default": 250,
           "minimum": 0,
           "description": "In the panel, image outputs at or below this size (KB) render their thumbnail automatically; larger images show a 'Show thumbnail' button instead. Set to 0 to always require a click."
+        },
+        "followNotebookExecution.headerHierarchyDepth": {
+          "type": "number",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 6,
+          "description": "How many levels of the enclosing Markdown header hierarchy to show in a cell's label. 1 = just the nearest header; higher values show a breadcrumb like 'Analysis › Modeling › Train model'."
+        },
+        "followNotebookExecution.cellCodeSampleHeadLines": {
+          "type": "number",
+          "default": 3,
+          "minimum": 0,
+          "description": "Number of lines from the top of the cell to show in the panel's code sample. The sample is head lines + '…' + tail lines (or the whole cell if it is short). Set both head and tail to 0 to hide the sample."
+        },
+        "followNotebookExecution.cellCodeSampleTailLines": {
+          "type": "number",
+          "default": 2,
+          "minimum": 0,
+          "description": "Number of lines from the bottom of the cell to show in the panel's code sample."
+        },
+        "followNotebookExecution.debugLogging": {
+          "type": "boolean",
+          "default": false,
+          "description": "Log every execution-related notebook change to the 'Notebook Execution Status' output channel (cell index, what changed, the detected phase, executionId, and start time). Use this to diagnose detection issues."
         }
       }
     }
